@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plume GPS: a feather that doubles as a navigation arrow. 108dp canvas,
+     artwork kept inside the 66dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Feather vane -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M74,28 C58,30 42,42 36,60 C34,66 34,72 35,76 C40,74 46,72 52,66 C62,56 70,44 74,28 Z" />
+    <!-- Quill -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0B4F9C"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M70,33 L33,80" />
+    <!-- Barbs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0B4F9C"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M60,46 L52,44 M54,54 L46,53 M48,61 L41,61" />
+</vector>

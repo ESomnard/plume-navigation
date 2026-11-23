@@ -1,0 +1,11 @@
+name: plume_convoy
+description: Plume GPS convoy server. Ephemeral rooms, positions kept in memory only.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.9.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.26.0

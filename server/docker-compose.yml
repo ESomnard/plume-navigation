@@ -1,0 +1,48 @@
+# Self-hosted routing + geocoding for the pilot region (Île-de-France).
+#
+#   cd server && docker compose up -d
+#   # first start builds the Valhalla graph (~10-20 min for IDF)
+#
+# Then run the app against it:
+#   flutter run --dart-define=PLUME_VALHALLA_URL=http://<host>:8002 \
+#               --dart-define=PLUME_PHOTON_URL=http://<host>:2322
+#
+# Never expose these ports directly to the Internet: use Tailscale or a
+# Cloudflare Tunnel (see README "Hosting").
+
+services:
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    restart: unless-stopped
+    ports:
+      - "8002:8002"
+    volumes:
+      - ./data/valhalla:/custom_files
+    environment:
+      - tile_urls=https://download.geofabrik.de/europe/france/ile-de-france-latest.osm.pbf
+      - use_tiles_ignore_pbf=True
+      - build_elevation=False
+      - build_admins=True
+      - build_time_zones=True
+      - serve_tiles=True
+
+  photon:
+    # Community image; downloads a prebuilt Photon index on first start.
+    # For France only, set REGION accordingly (see image docs).
+    image: rtuszik/photon-docker:latest
+    restart: unless-stopped
+    ports:
+      - "2322:2322"
+    volumes:
+      - ./data/photon:/photon/data
+    environment:
+      - REGION=fr
+      - UPDATE_STRATEGY=SEQUENTIAL
+
+  convoy:
+    # Plume convoy rooms (WebSocket). Positions in memory only, no volume.
+    #   App: Réglages > Serveur du convoi > http://<host>:8090
+    build: ./convoy
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
