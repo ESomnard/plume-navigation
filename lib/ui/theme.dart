@@ -21,6 +21,7 @@ class PlumeColors {
     'Alternative' => slate,
     'Balade' => Color(0xFF9B51E0),
     'Préféré' => Color(0xFFE0A100),
+    'Sans bouchon' => Color(0xFF27AE9E),
     _ => blue,
   };
 

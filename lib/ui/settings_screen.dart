@@ -315,11 +315,13 @@ class SettingsScreen extends StatelessWidget {
                     title: 'Apprendre mes habitudes',
                     subtitle:
                         '${app.habits.trips.length} trajet${app.habits.trips.length > 1 ? 's' : ''} retenu${app.habits.trips.length > 1 ? 's' : ''} sur ce téléphone '
-                        '(trajets habituels, heure de départ conseillée)',
+                        '(trajets habituels, heure de départ conseillée, ralentissements habituels)',
                     value: p.learnHabits,
                     onChanged: (v) => app.updatePrefs(p.copyWith(learnHabits: v)),
                   ),
-                  if (app.habits.trips.isNotEmpty || app.habits.choices.isNotEmpty)
+                  if (app.habits.trips.isNotEmpty ||
+                      app.habits.choices.isNotEmpty ||
+                      app.trafficMemory.entries.isNotEmpty)
                     ListTile(
                       leading: const _IconBubble(Icons.delete_sweep_rounded),
                       title: const Text('Oublier mes habitudes', style: TextStyle(fontWeight: FontWeight.w600)),

@@ -122,7 +122,14 @@ Chaque tâche vise une taille de 0,5 à 2 jours. Les phases suivent la roadmap d
 - [x] Ingestion données ouvertes Bison Futé (DATEX II, réseau national) → événements routiers, filtrés sur le téléphone
 - [x] Route fermée signalée devant : recalcul automatique qui l'évite (1 h)
 - [x] Incidents / travaux / fermetures officiels sur la carte et annoncés en route (« · Bison Futé »)
-- [ ] Trafic dans le routage (Valhalla live traffic / historique)
+- [~] Trafic dans le routage, sans utilisateurs :
+  - [x] Vitesses mesurées en direct (Bison Futé QTV, ~700 capteurs du réseau national, toutes les 6 min ; fichier national filtré sur le téléphone) → retard par tronçon, bouchons proches fusionnés, confiance réduite au-delà de 30 min de route
+  - [x] Ralentissements habituels appris sur le téléphone (morceaux de 500 m, par sens, type de jour et heure ; 2 trajets minimum ; effaçables avec les habitudes)
+  - [x] Durées et arrivées des itinéraires avec trafic, « Rapide » = le plus rapide avec trafic, itinéraire « Sans bouchon » quand il fait gagner 2 min
+  - [x] En route : recalcul toutes les 2 min avec trafic (contournement du bouchon), arrivée estimée avec le retard restant, annonce vocale à ~2 km, ralentissements en couleur sur la carte
+  - [ ] Île-de-France : pas de flux ouvert en direct (DIRIF/Sytadin), seulement les habitudes ; flux Paris (comptages) en retard d'un jour
+  - [ ] Bouchons des événements Bison Futé (AbnormalTraffic avec début/fin) comme ralentissements
+  - [ ] Vrai trafic dans le graphe Valhalla (serveur auto-hébergé, `traffic.tar`) quand il y aura des utilisateurs
 - [x] Heure de départ conseillée, d'après mes propres trajets passés (le serveur Valhalla public n'a pas de données trafic)
 - [ ] Premium simple (abonnement Play Billing / StoreKit), essai sans carte bancaire
 - [ ] Suivi des abonnements (RevenueCat ou serveur maison)

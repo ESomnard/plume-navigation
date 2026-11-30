@@ -60,6 +60,17 @@ class AppConfig {
         'https://tipi.bison-fute.gouv.fr/bison-fute-ouvert/publicationsDIR/Evenementiel-DIR/grt/RRN/content.xml',
   );
 
+  /// Live measured speeds on the national road network (Bison Futé open
+  /// data, DATEX II, every 6 min) and the sensor locations.
+  static const trafficSpeedsUrl = String.fromEnvironment(
+    'PLUME_TRAFFIC_SPEEDS_URL',
+    defaultValue: 'https://tipi.bison-fute.gouv.fr/bison-fute-ouvert/publicationsDIR/QTV-DIR/qtvDir.xml',
+  );
+  static const trafficSitesUrl = String.fromEnvironment(
+    'PLUME_TRAFFIC_SITES_URL',
+    defaultValue: 'https://tipi.bison-fute.gouv.fr/bison-fute-ouvert/publicationsDIR/QTV-DIR/refDir.csv',
+  );
+
   /// Official list of fixed control points (danger zones), data.gouv.fr API.
   static const dangerZonesDatasetUrl = String.fromEnvironment(
     'PLUME_DANGER_ZONES_URL',

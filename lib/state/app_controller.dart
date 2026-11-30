@@ -21,6 +21,8 @@ import '../navigation/live_alternatives.dart';
 import '../navigation/navigation_engine.dart';
 import '../navigation/speed_alert.dart';
 import '../navigation/route_simulator.dart';
+import '../navigation/traffic.dart';
+import '../models/traffic.dart';
 import '../services/charge_service.dart';
 import '../services/danger_zone_service.dart';
 import '../services/error_log.dart';
@@ -31,6 +33,7 @@ import '../config.dart';
 import '../services/location_service.dart';
 import '../services/routing_service.dart';
 import '../services/settings_store.dart';
+import '../services/traffic_speed_service.dart';
 import '../services/trip_log.dart';
 import '../core/format.dart';
 import '../services/voice_service.dart';
@@ -59,7 +62,9 @@ class AppController extends ChangeNotifier {
     TripLog? log,
     FuelService? fuel,
     ChargeService? charge,
+    TrafficSpeedService? trafficSpeeds,
   }) : log = log ?? TripLog(),
+       trafficSpeeds = trafficSpeeds ?? TrafficSpeedService(),
        charge = charge ?? ChargeService(),
        fuel = fuel ?? FuelService(),
        routing = routing ?? RoutingService(),
@@ -76,6 +81,80 @@ class AppController extends ChangeNotifier {
   final TripLog log;
   final FuelService fuel;
   final ChargeService charge;
+
+  /// Live sensor speeds (Bison Futé), refreshed at most every
+  /// [trafficEvery]; kept a while when the network drops.
+  final TrafficSpeedService trafficSpeeds;
+  static const trafficEvery = Duration(minutes: 5);
+  List<TrafficSensor> _sensors = const [];
+  DateTime? _sensorsAt;
+  Future<List<TrafficSensor>>? _sensorsLoading;
+
+  /// My usual slowdowns, learnt on this phone from guided trips.
+  TrafficMemory trafficMemory = TrafficMemory();
+  TrafficRecorder? _trafficRecorder;
+
+  /// Changes when the active route's traffic does (map redraw).
+  int trafficVersion = 0;
+
+  /// Slowdowns already announced on the active route (by start).
+  final Set<int> _announcedSlowdowns = {};
+
+  Future<List<TrafficSensor>> _liveSensors() async {
+    if (!prefs.vehicle.motorized) return const [];
+    final at = _sensorsAt;
+    if (at != null && DateTime.now().difference(at) < trafficEvery) return _sensors;
+    final pending = _sensorsLoading ??= trafficSpeeds.fetch();
+    try {
+      _sensors = await pending.timeout(const Duration(seconds: 8));
+      _sensorsAt = DateTime.now();
+    } catch (e) {
+      // Old readings are still better than nothing for a short while.
+      if (at == null || DateTime.now().difference(at) > const Duration(minutes: 30)) _sensors = const [];
+    } finally {
+      _sensorsLoading = null;
+    }
+    return _sensors;
+  }
+
+  /// Sets the expected traffic on [rs], from the current position on the
+  /// route when [fromAlongM] is given.
+  void _annotateTraffic(Iterable<NavRoute> rs, {double fromAlongM = 0}) {
+    final now = DateTime.now();
+    for (final r in rs) {
+      r.traffic = TrafficModel.forRoute(
+        r,
+        sensors: _sensors,
+        memory: prefs.learnHabits ? trafficMemory : null,
+        departure: now,
+        fromAlongM: fromAlongM,
+      );
+    }
+  }
+
+  /// A jam on the fastest route: ask for a way around it, offered as
+  /// "Sans bouchon" when it really saves time.
+  Future<NavRoute?> _jamDetour(List<GeoPoint> points, NavRoute best, {double? headingDeg}) async {
+    final jams = best.traffic.jamPoints(best.shape, cumulativeDistances(best.shape));
+    if (jams.isEmpty) return null;
+    try {
+      final res = await routing.route(
+        points,
+        prefs,
+        style: best.style,
+        headingDeg: headingDeg,
+        avoid: [...avoidPoints, ...jams],
+      );
+      if (res.isEmpty) return null;
+      final d = res.first;
+      _annotateTraffic([d]);
+      return d.durationWithTrafficS + 120 < best.durationWithTrafficS ? d : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveTrafficMemory() => store.saveString('traffic_memory', jsonEncode(trafficMemory.toJson()));
 
   /// Official danger zones (fixed control points), bundled and updated
   /// from data.gouv.fr when the Ministry publishes a new list.
@@ -280,9 +359,11 @@ class AppController extends ChangeNotifier {
   Future<void> forgetHabits() async {
     habits = Habits();
     favoritePaths = FavoritePaths();
+    trafficMemory = TrafficMemory();
     notifyListeners();
     await _saveHabits();
     await _saveFavoritePaths();
+    await _saveTrafficMemory();
   }
 
   Future<void> _saveFavoritePaths() => store.saveString('favorite_paths', jsonEncode(favoritePaths.toJson()));
@@ -467,6 +548,10 @@ class AppController extends ChangeNotifier {
       if (h != null) habits = Habits.fromJson(jsonDecode(h) as Map<String, dynamic>);
     } catch (_) {}
     try {
+      final t = await store.loadString('traffic_memory');
+      if (t != null) trafficMemory = TrafficMemory.fromJson(jsonDecode(t) as Map<String, dynamic>);
+    } catch (_) {}
+    try {
       final f = await store.loadString('favorite_paths');
       if (f != null) favoritePaths = FavoritePaths.fromJson(jsonDecode(f) as Map<String, dynamic>);
     } catch (_) {}
@@ -540,15 +625,26 @@ class AppController extends ChangeNotifier {
       final fix = lastFix;
       final heading = fix != null && fix.speedMps > 3 ? fix.headingDeg : null;
       final usual = prefs.learnHabits ? favoritePaths.preferredFor(from, dest.location) : null;
-      routes = await routing.compareRoutes(
-        from,
-        dest.location,
-        prefs,
-        stops: stopPoints,
-        headingDeg: heading,
-        usualPath: usual?.trace,
-      );
-      _routeWaypoints = [from, ...stopPoints, dest.location];
+      final found = await Future.wait([
+        routing.compareRoutes(
+          from,
+          dest.location,
+          prefs,
+          stops: stopPoints,
+          headingDeg: heading,
+          usualPath: usual?.trace,
+        ),
+        _liveSensors(),
+      ]);
+      final rs = found[0] as List<NavRoute>;
+      _annotateTraffic(rs);
+      TrafficModel.rankFastest(rs);
+      final fastest = rs.where((r) => r.label == 'Rapide').firstOrNull;
+      final points = [from, ...stopPoints, dest.location];
+      final detour = fastest == null ? null : await _jamDetour(points, fastest, headingDeg: heading);
+      if (detour != null) rs.insert(rs.indexOf(fastest!) + 1, detour..label = 'Sans bouchon');
+      routes = rs;
+      _routeWaypoints = points;
       selectedRoute = 0;
       final wished = tripWishes.style;
       if (wished != null) {
@@ -661,6 +757,7 @@ class AppController extends ChangeNotifier {
     prefs = const RoutePreferences();
     habits = Habits();
     favoritePaths = FavoritePaths();
+    trafficMemory = TrafficMemory();
     recents = const [];
     for (final s in Shortcut.values) {
       shortcuts[s] = null;
@@ -738,7 +835,8 @@ class AppController extends ChangeNotifier {
     _breaks = BreakAdvisor();
     log.start(
       '${simulate ? 'simulation, ' : ''}${route.label.isEmpty ? 'itinéraire' : route.label}, '
-      '${formatDistance(route.lengthM)}, ${formatDuration(route.durationS)}, ${prefs.vehicle.label}',
+      '${formatDistance(route.lengthM)}, ${formatDuration(route.durationS)}, ${prefs.vehicle.label}'
+      '${route.traffic.delayS >= 60 ? ', trafic +${formatDuration(route.traffic.delayS)}' : ''}',
     );
     _resetSpeedLimits(route);
     if (prefs.offlineRouteMap && !simulate) _prepareOfflineMap(route);
@@ -826,10 +924,19 @@ class AppController extends ChangeNotifier {
     // Back on the planned route: the network problem no longer matters.
     if (offline && !(_engine?.isOffRoute ?? true)) offline = false;
     _maybeFetchSpeedLimits();
+    _trafficRecorder?.feed(
+      DateTime.now(),
+      u.progress.distanceAlongM,
+      valid: !gpsLost && !(_engine?.isOffRoute ?? true) && u.progress.offRouteM <= 40,
+    );
+    _announceSlowdown(u.progress);
     if (liveAlternatives.isNotEmpty) {
       // Fork driven past: that way is no longer reachable.
       final along = u.progress.distanceAlongM;
-      final still = [for (final a in liveAlternatives) if (a.forkAlongM > along - 20) a];
+      final still = [
+        for (final a in liveAlternatives)
+          if (a.forkAlongM > along - 20) a,
+      ];
       if (still.length != liveAlternatives.length) _setAlternatives(still);
     }
     if (prefs.dangerZones && prefs.vehicle.motorized && !gpsLost) {
@@ -852,6 +959,7 @@ class AppController extends ChangeNotifier {
           log.add('Arrivée $_at${d == 0 ? '' : ' (${d > 0 ? '+' : ''}$d min par rapport au départ)'}');
           _recordTrip();
           _recordDrivenPath();
+          _endTrafficRecording();
           _onArrived();
       }
     }
@@ -879,6 +987,7 @@ class AppController extends ChangeNotifier {
       if (res.isNotEmpty) _routeWaypoints = points;
       if (res.isNotEmpty && mode == AppMode.navigating) {
         final r = res.first..label = activeRoute?.label ?? '';
+        _annotateTraffic([r]);
         log.add('Nouvel itinéraire : ${formatDistance(r.lengthM)}, ${formatDuration(r.durationS)}');
         routes = [r];
         selectedRoute = 0;
@@ -940,21 +1049,54 @@ class AppController extends ChangeNotifier {
     _refreshing = true;
     try {
       final points = [fix.point, for (final s in stops) s.location, dest.location];
-      final res = await routing.route(
-        points,
-        prefs,
-        style: current.style,
-        headingDeg: fix.speedMps > 2 ? fix.headingDeg : null,
-        avoid: avoidPoints,
-        vias: _viasAhead(),
-        alternates: stops.isEmpty ? 2 : 0,
-      );
+      final heading = fix.speedMps > 2 ? fix.headingDeg : null;
+      final found = await Future.wait([
+        routing.route(
+          points,
+          prefs,
+          style: current.style,
+          headingDeg: heading,
+          avoid: avoidPoints,
+          vias: _viasAhead(),
+          alternates: stops.isEmpty ? 2 : 0,
+        ),
+        _liveSensors(),
+      ]);
+      final res = [...found[0] as List<NavRoute>];
       if (res.isEmpty || mode != AppMode.navigating || !identical(activeRoute, current) || rerouting) return;
+      // Fresh traffic on my route, from where I am now.
+      final along = progress?.distanceAlongM ?? p.distanceAlongM;
+      final before = current.traffic.delayAheadS(along);
+      _annotateTraffic([current], fromAlongM: along);
+      _annotateTraffic(res);
+      if ((current.traffic.delayAheadS(along) - before).abs() >= 30) {
+        _eta?.resetForNewRoute();
+        trafficVersion++;
+      }
+      // A jam ahead on my route: also look for a way around it.
+      if (current.traffic.delayAheadS(along) >= 180) {
+        final cum = cumulativeDistances(current.shape);
+        final ahead = RouteTraffic([
+          for (final s in current.traffic.slowdowns)
+            if (s.startM > along) s,
+        ]);
+        final jams = ahead.jamPoints(current.shape, cum);
+        if (jams.isNotEmpty) {
+          final d = await routing
+              .route(points, prefs, style: current.style, headingDeg: heading, avoid: [...avoidPoints, ...jams])
+              .catchError((_) => <NavRoute>[]);
+          _annotateTraffic(d);
+          res.addAll(d);
+        }
+        if (mode != AppMode.navigating || !identical(activeRoute, current) || rerouting) return;
+      }
+      res.sort((a, b) => a.durationWithTrafficS.compareTo(b.durationWithTrafficS));
       final fresh = res.first;
-      // Remaining time of the current route, measured now (the car moved
-      // during the request).
-      final left = progress?.remainingS ?? p.remainingS;
-      final gain = left - fresh.durationS;
+      // Remaining time of the current route with traffic, measured now
+      // (the car moved during the request).
+      final now = progress ?? p;
+      final left = now.remainingS + current.traffic.delayAheadS(now.distanceAlongM);
+      final gain = left - fresh.durationWithTrafficS;
       lastRefreshAt = DateTime.now();
       if (gain >= 120 && gain >= left * 0.05) {
         fresh.label = current.label;
@@ -967,7 +1109,10 @@ class AppController extends ChangeNotifier {
         _onNewActiveRoute(fresh);
         _eta?.resetForNewRoute();
         _resetSpeedLimits(fresh);
-        log.add('Itinéraire plus rapide trouvé : ${formatDuration(gain)} gagnées');
+        log.add(
+          'Itinéraire plus rapide trouvé : ${formatDuration(gain)} gagnées'
+          '${fresh.traffic.delayS + 60 < current.traffic.delayAheadS(now.distanceAlongM) ? ' (évite un ralentissement)' : ''}',
+        );
         if (prefs.voice != VoiceVerbosity.off) {
           unawaited(
             voice.say(
@@ -1004,6 +1149,7 @@ class AppController extends ChangeNotifier {
       // Stopped by hand at the destination (common): still learn the path.
       _recordDrivenPath();
     }
+    _endTrafficRecording();
     _drivenTrace.clear();
     await _navSub?.cancel();
     _navSub = null;
@@ -1029,6 +1175,11 @@ class AppController extends ChangeNotifier {
     _danger.match(prefs.dangerZones && prefs.vehicle.motorized ? dangerPoints : const [], r.shape, _routeCum);
     _stopsReachedOnRoute = 0;
     _lanes = null;
+    _announcedSlowdowns.clear();
+    trafficVersion++;
+    _trafficRecorder = !simulating && prefs.learnHabits && prefs.vehicle.motorized
+        ? TrafficRecorder(r, trafficMemory)
+        : null;
     final waypoints = _routeWaypoints;
     if (waypoints.length >= 2 && prefs.vehicle.motorized) {
       routing
@@ -1083,7 +1234,41 @@ class AppController extends ChangeNotifier {
       e.offRoute(now: _lastEtaAt);
       return;
     }
-    e.update(now: _lastEtaAt, plannedRemainingS: p.remainingS);
+    final traffic = activeRoute?.traffic.delayAheadS(p.distanceAlongM) ?? 0;
+    e.update(now: _lastEtaAt, plannedRemainingS: p.remainingS + traffic);
+  }
+
+  /// Next slowdown ahead on my route, with its distance (panel).
+  ({Slowdown slowdown, double inM})? get nextSlowdown {
+    final r = activeRoute, p = progress;
+    if (r == null || p == null || mode != AppMode.navigating) return null;
+    final s = r.traffic.nextAhead(p.distanceAlongM);
+    return s == null || s.delayS < 60 ? null : (slowdown: s, inM: s.startM - p.distanceAlongM);
+  }
+
+  /// "Ralentissement dans 2 kilomètres, environ 6 minutes." once per
+  /// slowdown, about 2 km before it.
+  void _announceSlowdown(NavProgress p) {
+    final next = nextSlowdown;
+    if (next == null || gpsLost || prefs.voice == VoiceVerbosity.off) return;
+    final s = next.slowdown;
+    if (s.delayS < 120 || next.inM > 2500 || next.inM < 300) return;
+    if (!_announcedSlowdowns.add(s.startM.round())) return;
+    final km = next.inM >= 1500
+        ? '${(next.inM / 1000).round()} kilomètres'
+        : '${(next.inM / 100).round() * 100} mètres';
+    final min = (s.delayS / 60).round();
+    final what = s.source == SlowdownSource.usual ? 'Ralentissement habituel' : 'Ralentissement';
+    log.add('$what annoncé $_at : +$min min sur ${formatDistance(s.lengthM)}');
+    unawaited(voice.say('$what dans $km, environ $min minute${min > 1 ? 's' : ''} de perdue${min > 1 ? 's' : ''}.'));
+  }
+
+  void _endTrafficRecording() {
+    final rec = _trafficRecorder;
+    _trafficRecorder = null;
+    if (rec == null || rec.recorded == 0) return;
+    trafficMemory.prune(DateTime.now());
+    unawaited(_saveTrafficMemory());
   }
 
   void _resetSpeedLimits(NavRoute route) {

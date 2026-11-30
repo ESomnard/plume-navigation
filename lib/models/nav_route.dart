@@ -1,5 +1,6 @@
 import '../core/geo.dart';
 import 'preferences.dart';
+import 'traffic.dart';
 
 /// One maneuver (instruction) of a route, as returned by Valhalla.
 class Maneuver {
@@ -90,6 +91,12 @@ class NavRoute {
 
   /// Display label, set when routes are compared (e.g. "Rapide", "Calme").
   String label = '';
+
+  /// Traffic expected on this route (live sensors, my usual slowdowns).
+  RouteTraffic traffic = RouteTraffic.none;
+
+  /// Planned time plus the expected traffic delay.
+  double get durationWithTrafficS => durationS + traffic.delayS;
 
   /// Through points the route was forced to follow (my usual path), kept
   /// so a reroute stays on that path.

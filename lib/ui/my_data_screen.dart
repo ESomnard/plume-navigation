@@ -69,6 +69,13 @@ class MyDataScreen extends StatelessWidget {
                 ? '${app.favoritePaths.paths.length} chemins roulés (tracé simplifié), 180 jours au plus'
                 : 'Désactivé',
           ),
+          (
+            Icons.traffic_rounded,
+            'Ralentissements habituels',
+            app.prefs.learnHabits
+                ? '${app.trafficMemory.entries.length} morceaux de route (vitesse par heure et par sens), 180 jours au plus'
+                : 'Désactivé',
+          ),
           (Icons.bug_report_rounded, 'Erreurs de l\'application', '${ErrorLog.instance.entries.length}, sans position'),
           (Icons.groups_rounded, 'Convoi', 'Prénom affiché et adresse du serveur'),
           (Icons.download_for_offline_rounded, 'Carte hors ligne', 'Tuiles du dernier trajet, si l\'option est active'),
@@ -116,7 +123,7 @@ class MyDataScreen extends StatelessWidget {
                     ),
                     ListTile(
                       leading: Icon(Icons.traffic_rounded),
-                      title: Text('Événements Bison Futé'),
+                      title: Text('Événements et vitesses Bison Futé'),
                       subtitle: Text(
                         'Le fichier national est téléchargé et filtré sur le téléphone : rien n\'est envoyé.',
                       ),

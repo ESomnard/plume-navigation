@@ -45,7 +45,7 @@ class LiveAlternative {
 
   /// Builds the alternative, or null when [alt] is in fact my route.
   /// [activeRemainingS] is my route's remaining time when [alt] was
-  /// computed (same moment, same position).
+  /// computed (same moment, same position), traffic included.
   static LiveAlternative? compare(NavRoute alt, NavRoute active, {required double activeRemainingS}) {
     if (alt.shape.length < 2 || active.shape.length < 2) return null;
     final mine = _thin(active.shape);
@@ -63,7 +63,7 @@ class LiveAlternative {
       route: alt,
       divergent: divergent,
       forkAlongM: where[start].alongM,
-      deltaS: alt.durationS - activeRemainingS,
+      deltaS: alt.durationWithTrafficS - activeRemainingS,
     );
   }
 

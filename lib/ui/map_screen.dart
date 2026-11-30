@@ -34,6 +34,7 @@ const _srcConvoy = 'plume-convoy';
 const _srcReports = 'plume-reports';
 const _srcAlts = 'plume-live-alts';
 const _srcAltLabels = 'plume-live-alt-labels';
+const _srcTraffic = 'plume-traffic';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key, required this.app, required this.convoy, required this.community});
@@ -116,6 +117,7 @@ class _MapScreenState extends State<MapScreen> {
       await map.addGeoJsonSource(_srcReports, empty);
       await map.addGeoJsonSource(_srcAlts, empty);
       await map.addGeoJsonSource(_srcAltLabels, empty);
+      await map.addGeoJsonSource(_srcTraffic, empty);
       for (final e in (await MapIcons.all()).entries) {
         await map.addImage(e.key, e.value, false, MapIcons.ratio);
       }
@@ -204,12 +206,7 @@ class _MapScreenState extends State<MapScreen> {
       await map.addLineLayer(
         _srcRoutes,
         'plume-route-casing',
-        LineLayerProperties(
-          lineColor: '#1546A8',
-          lineWidth: width(10, 16, 28),
-          lineCap: 'round',
-          lineJoin: 'round',
-        ),
+        LineLayerProperties(lineColor: '#1546A8', lineWidth: width(10, 16, 28), lineCap: 'round', lineJoin: 'round'),
         filter: [
           '==',
           ['get', 'selected'],
@@ -230,6 +227,17 @@ class _MapScreenState extends State<MapScreen> {
           ['get', 'selected'],
           true,
         ],
+      );
+      // Slowdowns on my route: orange, red, dark red, over the blue core.
+      await map.addLineLayer(
+        _srcTraffic,
+        'plume-traffic',
+        LineLayerProperties(
+          lineColor: ['get', 'color'],
+          lineWidth: width(5, 8, 15),
+          lineCap: 'round',
+          lineJoin: 'round',
+        ),
       );
       // Community reports and convoy vehicles.
       await map.addCircleLayer(
@@ -316,6 +324,7 @@ class _MapScreenState extends State<MapScreen> {
       _styleReady = true;
       _drawnRoutesVersion = -1;
       _drawnAltsVersion = -1;
+      _drawnTrafficVersion = -1;
       _puckShown = null;
       await _syncMap();
       await _drawConvoy();
@@ -379,6 +388,11 @@ class _MapScreenState extends State<MapScreen> {
     if (_drawnAltsVersion != app.alternativesVersion) {
       _drawnAltsVersion = app.alternativesVersion;
       await _drawAlternatives(map);
+    }
+    final trafficKey = Object.hash(app.routesVersion, app.trafficVersion);
+    if (_drawnTrafficVersion != trafficKey) {
+      _drawnTrafficVersion = trafficKey;
+      await _drawTraffic(map);
     }
 
     if (app.mode == AppMode.navigating) {
@@ -482,6 +496,35 @@ class _MapScreenState extends State<MapScreen> {
 
   int _drawnReportsHash = 0;
   int _drawnAltsVersion = -1;
+  int _drawnTrafficVersion = -1;
+
+  /// Slowdowns of the selected route, coloured by how slow they are.
+  Future<void> _drawTraffic(MapLibreMapController map) async {
+    final r = app.activeRoute;
+    final from = app.progress?.distanceAlongM ?? 0;
+    final features = <Map<String, dynamic>>[];
+    if (r != null && r.traffic.slowdowns.isNotEmpty) {
+      final cum = cumulativeDistances(r.shape);
+      for (final s in r.traffic.slowdowns) {
+        if (s.endM <= from) continue;
+        final part = shapeBetween(r.shape, cum, s.startM < from ? from : s.startM, s.endM);
+        if (part.length < 2) continue;
+        features.add({
+          'type': 'Feature',
+          'properties': {
+            'color': const ['#F2994A', '#EB5757', '#9B1C1C'][s.level],
+          },
+          'geometry': {
+            'type': 'LineString',
+            'coordinates': [
+              for (final p in part) [p.lon, p.lat],
+            ],
+          },
+        });
+      }
+    }
+    await map.setGeoJsonSource(_srcTraffic, {'type': 'FeatureCollection', 'features': features});
+  }
 
   /// Other ways found while driving (only their different part).
   Future<void> _drawAlternatives(MapLibreMapController map) async {
@@ -524,9 +567,8 @@ class _MapScreenState extends State<MapScreen> {
     final a = LiveAlternative.near(app.liveAlternatives, GeoPoint(ll.latitude, ll.longitude));
     if (a == null) return;
     app.takeAlternative(a);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Nouvel itinéraire (${a.label})'), duration: const Duration(seconds: 2)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Nouvel itinéraire (${a.label})'), duration: const Duration(seconds: 2)));
   }
 
   /// Community reports around me / along the route.
@@ -748,7 +790,9 @@ class _MapScreenState extends State<MapScreen> {
           // Styles load from the assets in a few milliseconds.
           return const ColoredBox(color: Color(0xFFF5F3EF));
         }
-        final style = bundled ? (dark ? _nightStyle! : _dayStyle!) : (dark ? AppConfig.darkStyleUrl : AppConfig.styleUrl);
+        final style = bundled
+            ? (dark ? _nightStyle! : _dayStyle!)
+            : (dark ? AppConfig.darkStyleUrl : AppConfig.styleUrl);
         _darkMap = dark;
         if (style != _styleUrl) {
           // A new style drops our sources and layers: they are added again

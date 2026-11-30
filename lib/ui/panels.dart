@@ -6,6 +6,7 @@ import '../models/lanes.dart';
 import '../models/nav_route.dart';
 import '../models/place.dart';
 import '../models/preferences.dart';
+import '../models/traffic.dart';
 import '../state/app_controller.dart';
 import 'maneuver_icon.dart';
 import 'fuel_screen.dart';
@@ -256,6 +257,8 @@ class _RouteCard extends StatelessWidget {
     final tags = <String>[
       formatDistance(route.lengthM),
       '${route.maneuverCount} manœuvres',
+      if (route.traffic.delayS >= 60)
+        'trafic +${formatDuration(route.traffic.delayS)}${route.traffic.slowdowns.every((s) => s.source == SlowdownSource.usual) ? ' (habituel)' : ''}',
       if (route.hasToll) 'péage',
       if (route.hasFerry) 'ferry',
     ];
@@ -281,7 +284,7 @@ class _RouteCard extends StatelessWidget {
                       children: [
                         Flexible(
                           child: Text(
-                            formatDurationRange(route.durationS),
+                            formatDurationRange(route.durationWithTrafficS),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
@@ -307,7 +310,10 @@ class _RouteCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text('Arrivée', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-                  Text(formatArrivalRange(route.durationS), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(
+                    formatArrivalRange(route.durationWithTrafficS),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ],
               ),
             ],
@@ -677,6 +683,7 @@ class _LiveEta extends StatelessWidget {
     final driftMin = app.etaDrift.inSeconds / 60;
     final showDrift = driftMin.abs() >= 2;
     final late = driftMin > 0;
+    final slow = app.nextSlowdown;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -748,6 +755,14 @@ class _LiveEta extends StatelessWidget {
             Icon(Icons.ios_share_rounded, size: 15, color: cs.primary),
           ],
         ),
+        if (slow != null && slow.inM < 30000)
+          Text(
+            '${slow.slowdown.source == SlowdownSource.usual ? 'Ralentissement habituel' : 'Ralentissement'} '
+            'dans ${formatDistance(slow.inM)} · +${formatDuration(slow.slowdown.delayS)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: PlumeColors.coral),
+          ),
       ],
     );
   }
