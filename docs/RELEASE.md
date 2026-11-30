@@ -1,5 +1,17 @@
 # Publier une version signée (Android)
 
+## Télécharger la dernière version (automatique)
+
+À chaque push sur `main`, GitHub Actions (`.github/workflows/apk.yml`) lance les tests, construit l'APK signé et le
+publie dans les Releases. Sur le téléphone, connecté à GitHub (dépôt privé), ouvrir :
+
+https://github.com/ESomnard/plume-navigation/releases/latest/download/plume-navigation.apk
+
+Secrets nécessaires dans le dépôt : `ANDROID_KEYSTORE_BASE64` (la clé `.jks` en base64) et `ANDROID_KEYSTORE_PASSWORD`.
+Toujours la même clé : sinon Android refuse d'installer la mise à jour par-dessus.
+
+## À la main
+
 1. Créer la clé (une seule fois, à sauvegarder hors du dépôt) :
 
    ```sh

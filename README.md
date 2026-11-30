@@ -6,6 +6,19 @@
 
 **Status:** Early development (solo project) — Android MVP: search, route comparison, turn-by-turn voice guidance, rerouting.
 
+## Download (Android)
+
+[![APK](https://github.com/ESomnard/plume-navigation/actions/workflows/apk.yml/badge.svg)](https://github.com/ESomnard/plume-navigation/actions/workflows/apk.yml)
+
+**[⬇ Download the latest APK](https://github.com/ESomnard/plume-navigation/releases/latest/download/plume-navigation.apk)** · [all versions](https://github.com/ESomnard/plume-navigation/releases)
+
+1. Open the link above on your Android phone and download `plume-navigation.apk`.
+2. Open the file. If asked, allow your browser to *install unknown apps*.
+3. To update, download the latest APK again and install it over the old one: settings and habits are kept.
+
+Every push to `main` is tested and built automatically (`.github/workflows/apk.yml`). The app uses free public servers
+(routing, search, map tiles): fine for personal use and a few friends, not for a large audience yet.
+
 ## Getting started
 
 ```bash
@@ -16,6 +29,7 @@ flutter build apk --debug    # build/app/outputs/flutter-apk/app-debug.apk
 dart run tool/live_check.dart  # smoke test against the routing/search servers
 dart run tool/readme_check.dart [plume-server]  # EV charging, meeting point, drivers' fuel prices
 dart run tool/events_check.dart  # official road events (Bison Futé)
+dart run tool/traffic_check.dart # live sensor speeds (Bison Futé) matched on a real route
 ```
 
 - Task breakdown and technical decisions: [docs/TASKS.md](docs/TASKS.md)
