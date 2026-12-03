@@ -43,18 +43,25 @@ class GeocodingService {
 
   /// Motorway service areas and rest areas near each of [points]
   /// (OpenStreetMap `highway=services` / `highway=rest_area`).
-  Future<List<Place>> restAreas(List<GeoPoint> points) async {
+  Future<List<Place>> restAreas(List<GeoPoint> points) =>
+      _nearPoints(points, 'aire', ['highway:services', 'highway:rest_area']);
+
+  /// Restaurants and fast food near each of [points], to eat on the way.
+  Future<List<Place>> foodPlaces(List<GeoPoint> points) =>
+      _nearPoints(points, 'restaurant', ['amenity:restaurant', 'amenity:fast_food']);
+
+  Future<List<Place>> _nearPoints(List<GeoPoint> points, String q, List<String> tags) async {
     final results = await Future.wait([
       for (final p in points.take(4))
         _get(
           Uri.parse('$baseUrl/api/').replace(
             queryParameters: {
-              'q': 'aire',
+              'q': q,
               'lat': p.lat.toStringAsFixed(4),
               'lon': p.lon.toStringAsFixed(4),
               'limit': '10',
               'lang': 'fr',
-              'osm_tag': ['highway:services', 'highway:rest_area'],
+              'osm_tag': tags,
             },
           ),
         ).then(parseFeatures).catchError((_) => <Place>[]),

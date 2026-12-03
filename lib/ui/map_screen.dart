@@ -5,11 +5,14 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../config.dart';
+import '../core/format.dart';
 import '../core/geo.dart';
 import '../models/place.dart';
 import '../models/preferences.dart';
 import '../navigation/habits.dart';
 import '../navigation/live_alternatives.dart';
+import '../models/nav_route.dart';
+import '../navigation/route_labels.dart';
 import '../services/location_service.dart';
 import '../state/app_controller.dart';
 import '../state/community_controller.dart';
@@ -34,6 +37,7 @@ const _srcConvoy = 'plume-convoy';
 const _srcReports = 'plume-reports';
 const _srcAlts = 'plume-live-alts';
 const _srcAltLabels = 'plume-live-alt-labels';
+const _srcRouteLabels = 'plume-route-labels';
 const _srcTraffic = 'plume-traffic';
 
 class MapScreen extends StatefulWidget {
@@ -117,6 +121,7 @@ class _MapScreenState extends State<MapScreen> {
       await map.addGeoJsonSource(_srcReports, empty);
       await map.addGeoJsonSource(_srcAlts, empty);
       await map.addGeoJsonSource(_srcAltLabels, empty);
+      await map.addGeoJsonSource(_srcRouteLabels, empty);
       await map.addGeoJsonSource(_srcTraffic, empty);
       for (final e in (await MapIcons.all()).entries) {
         await map.addImage(e.key, e.value, false, MapIcons.ratio);
@@ -159,7 +164,8 @@ class _MapScreenState extends State<MapScreen> {
         _srcRoutes,
         'plume-route-alt-casing',
         LineLayerProperties(
-          lineColor: dark ? '#0B1018' : '#8593A8',
+          lineColor: ['get', 'casing'],
+          lineOpacity: 0.6,
           lineWidth: width(9, 15, 26),
           lineCap: 'round',
           lineJoin: 'round',
@@ -174,7 +180,8 @@ class _MapScreenState extends State<MapScreen> {
         _srcRoutes,
         'plume-route-alt',
         LineLayerProperties(
-          lineColor: dark ? '#56647C' : '#C3CCD9',
+          lineColor: ['get', 'color'],
+          lineOpacity: 0.6,
           lineWidth: width(6, 10, 19),
           lineCap: 'round',
           lineJoin: 'round',
@@ -190,7 +197,7 @@ class _MapScreenState extends State<MapScreen> {
         _srcRoutes,
         'plume-route-glow',
         LineLayerProperties(
-          lineColor: '#2F80ED',
+          lineColor: ['get', 'color'],
           lineOpacity: dark ? 0.35 : 0.22,
           lineBlur: 6,
           lineWidth: width(16, 26, 42),
@@ -206,7 +213,12 @@ class _MapScreenState extends State<MapScreen> {
       await map.addLineLayer(
         _srcRoutes,
         'plume-route-casing',
-        LineLayerProperties(lineColor: '#1546A8', lineWidth: width(10, 16, 28), lineCap: 'round', lineJoin: 'round'),
+        LineLayerProperties(
+          lineColor: ['get', 'casing'],
+          lineWidth: width(10, 16, 28),
+          lineCap: 'round',
+          lineJoin: 'round',
+        ),
         filter: [
           '==',
           ['get', 'selected'],
@@ -217,7 +229,7 @@ class _MapScreenState extends State<MapScreen> {
         _srcRoutes,
         'plume-route-main',
         LineLayerProperties(
-          lineColor: dark ? '#3D8BFF' : '#2F80ED',
+          lineColor: ['get', 'color'],
           lineWidth: width(7, 11, 21),
           lineCap: 'round',
           lineJoin: 'round',
@@ -321,6 +333,21 @@ class _MapScreenState extends State<MapScreen> {
           textIgnorePlacement: true,
         ),
       );
+      // Duration and distance written on each route of the comparison.
+      await map.addSymbolLayer(
+        _srcRouteLabels,
+        'plume-route-label',
+        SymbolLayerProperties(
+          textField: ['get', 'label'],
+          textFont: ['Noto Sans Bold'],
+          textSize: 14,
+          textColor: ['get', 'color'],
+          textHaloColor: dark ? '#131A24' : '#FFFFFF',
+          textHaloWidth: 3,
+          textAllowOverlap: true,
+          textIgnorePlacement: true,
+        ),
+      );
       _styleReady = true;
       _drawnRoutesVersion = -1;
       _drawnAltsVersion = -1;
@@ -374,6 +401,20 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _syncMap() async {
     final map = _map;
     if (map == null || !_styleReady) return;
+
+    // Back from another app: redraw everything and put the marker where
+    // I really am (no glide from where it was a while ago).
+    if (_resumeSeen != app.resumeVersion) {
+      _resumeSeen = app.resumeVersion;
+      _drawnRoutesVersion = -1;
+      _drawnAltsVersion = -1;
+      _drawnTrafficVersion = -1;
+      _puckTimer?.cancel();
+      _puckTimer = null;
+      _puckShown = null;
+    }
+    // Hidden: no camera work piling up until I come back.
+    if (!app.appVisible) return;
 
     if (!_centeredOnUser && app.myPosition != null && app.mode == AppMode.browse) {
       _centeredOnUser = true;
@@ -494,6 +535,7 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  int _resumeSeen = 0;
   int _drawnReportsHash = 0;
   int _drawnAltsVersion = -1;
   int _drawnTrafficVersion = -1;
@@ -655,10 +697,15 @@ class _MapScreenState extends State<MapScreen> {
       if (app.routes.isNotEmpty) app.selectedRoute,
     ];
     for (final i in order) {
+      final color = PlumeColors.forRouteIndex(i);
       features.add({
         'type': 'Feature',
         'id': i,
-        'properties': {'selected': i == app.selectedRoute},
+        'properties': {
+          'selected': i == app.selectedRoute,
+          'color': PlumeColors.hex(color),
+          'casing': PlumeColors.hex(PlumeColors.casingOf(color)),
+        },
         'geometry': {
           'type': 'LineString',
           'coordinates': [
@@ -668,6 +715,25 @@ class _MapScreenState extends State<MapScreen> {
       });
     }
     await map.setGeoJsonSource(_srcRoutes, {'type': 'FeatureCollection', 'features': features});
+    final labelled = app.mode == AppMode.preview ? app.routes : const <NavRoute>[];
+    final at = routeLabelPoints([for (final r in labelled) r.shape]);
+    await map.setGeoJsonSource(_srcRouteLabels, {
+      'type': 'FeatureCollection',
+      'features': [
+        for (var i = 0; i < labelled.length; i++)
+          {
+            'type': 'Feature',
+            'properties': {
+              'label': '${formatDuration(labelled[i].durationWithTrafficS)}\n${formatDistance(labelled[i].lengthM)}',
+              'color': PlumeColors.hex(PlumeColors.forRouteIndex(i)),
+            },
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [at[i].lon, at[i].lat],
+            },
+          },
+      ],
+    });
     final dest = app.destination;
     await map.setGeoJsonSource(_srcDest, dest == null ? _empty : _point(dest.location));
     await map.setGeoJsonSource(_srcStops, {

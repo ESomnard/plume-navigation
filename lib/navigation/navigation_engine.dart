@@ -74,6 +74,12 @@ class NavigationEngine {
   bool _started = false;
   final Set<(int, _Stage)> _spoken = {};
 
+  /// Position estimated without GPS (tunnel, app in the background): the
+  /// next real fix may be behind it and must be allowed to pull it back.
+  bool _estimated = false;
+  int _trustedSeg = 0;
+  double _trustedAlong = 0;
+
   /// Consecutive bad fixes before declaring off-route (avoids reroute on a
   /// single GPS glitch).
   static const offRouteFixes = 3;
@@ -89,7 +95,9 @@ class NavigationEngine {
   bool get arrived => _arrived;
   double get distanceAlongM => _along;
 
-  NavUpdate update(GeoPoint p, {double accuracyM = 10, double speedMps = 0}) {
+  NavUpdate update(GeoPoint p, {double accuracyM = 10, double speedMps = 0}) => _update(p, accuracyM, speedMps, false);
+
+  NavUpdate _update(GeoPoint p, double accuracyM, double speedMps, bool estimated) {
     final events = <NavEvent>[];
     if (route.shape.length < 2) {
       return NavUpdate(_progress(p, p, 0), events);
@@ -97,7 +105,8 @@ class NavigationEngine {
 
     // Search a window around the current segment: backwards a little (GPS
     // jitter), forwards generously (fast driving, signal gaps).
-    final from = math.max(0, _segIndex - 3);
+    // After an estimated stretch, look back to the last real position.
+    final from = math.max(0, (_estimated && !estimated ? math.min(_segIndex, _trustedSeg) : _segIndex) - 3);
     final to = math.min(route.shape.length - 2, _segIndex + 400);
     var best = projectOnSegment(p, route.shape[from], route.shape[from + 1]);
     var bestIdx = from;
@@ -121,10 +130,17 @@ class NavigationEngine {
     } else {
       _offCount = 0;
       final along = _cum[bestIdx] + best.t * (_cum[bestIdx + 1] - _cum[bestIdx]);
-      // Never jump backwards more than jitter allows.
-      if (along >= _along - 30) {
+      // Never jump backwards more than jitter allows, except to correct an
+      // estimate that went too far (car stopped while GPS was silent).
+      final floor = _estimated && !estimated ? math.min(_along, _trustedAlong) : _along;
+      if (along >= floor - 30) {
         _segIndex = bestIdx;
         _along = along;
+      }
+      if (!estimated) {
+        _estimated = false;
+        _trustedSeg = _segIndex;
+        _trustedAlong = _along;
       }
     }
 
@@ -151,7 +167,8 @@ class NavigationEngine {
     final segLen = _cum[i + 1] - _cum[i];
     final t = segLen <= 0 ? 0.0 : ((target - _cum[i]) / segLen).clamp(0.0, 1.0);
     final pt = lerp(route.shape[i], route.shape[i + 1], t);
-    return update(pt);
+    _estimated = true;
+    return _update(pt, 10, 0, true);
   }
 
   NavProgress _progress(GeoPoint raw, GeoPoint snapped, double offM, {bool arrived = false}) {

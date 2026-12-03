@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:flutter/widgets.dart' show WidgetsBinding, Brightness;
+import 'package:flutter/widgets.dart' show AppLifecycleState, Brightness, WidgetsBinding, WidgetsBindingObserver;
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/geo.dart';
@@ -52,7 +52,7 @@ enum Shortcut {
 
 /// Single source of truth for the UI. Deliberately simple (ChangeNotifier)
 /// while the app is small; can move to Riverpod/Bloc if it grows.
-class AppController extends ChangeNotifier {
+class AppController extends ChangeNotifier with WidgetsBindingObserver {
   AppController({
     RoutingService? routing,
     GeocodingService? geocoding,
@@ -440,7 +440,9 @@ class AppController extends ChangeNotifier {
   /// Intermediate stops, in driving order. Stops already reached during
   /// navigation are removed from this list.
   List<Place> stops = const [];
-  static const maxStops = 3;
+
+  /// Valhalla accepts 20 points: start + 15 stops + destination leaves room.
+  static const maxStops = 15;
   int _stopsReachedOnRoute = 0;
   List<double> _routeCum = const [];
 
@@ -537,6 +539,7 @@ class AppController extends ChangeNotifier {
   final ValueNotifier<GeoPoint?> browsePosition = ValueNotifier(null);
 
   Future<void> init() async {
+    WidgetsBinding.instance.addObserver(this);
     prefs = await store.loadPreferences();
     for (final s in Shortcut.values) {
       shortcuts[s] = await store.loadFavorite(s.key);
@@ -855,13 +858,71 @@ class AppController extends ChangeNotifier {
       unawaited(_reroute());
     }
 
-    final stream = simulate ? RouteSimulator(route.shape).run() : location.watch(navigation: true);
-    _navSub = stream.listen(_onNavFix, onError: (_) {});
+    if (simulate) {
+      _navSub = RouteSimulator(route.shape).run().listen(_onNavFix, onError: (_) {});
+    } else {
+      _listenGps();
+    }
     _lastNavFixAt = DateTime.now();
     _deadReckoningTimer = Timer.periodic(const Duration(seconds: 1), (_) => _deadReckon());
   }
 
+  /// Real GPS while navigating. If the stream fails or ends (app sent to
+  /// the background, plugin restarted by the system), it is started again
+  /// instead of leaving the guidance frozen.
+  void _listenGps() {
+    unawaited(_navSub?.cancel());
+    _navSub = location
+        .watch(navigation: true)
+        .listen(
+          _onNavFix,
+          onError: (Object e) {
+            log.add('Flux GPS en erreur $_at ($e) : relance');
+            _restartGpsSoon();
+          },
+          onDone: _restartGpsSoon,
+          cancelOnError: true,
+        );
+  }
+
+  Timer? _gpsRestart;
+  void _restartGpsSoon() {
+    _gpsRestart?.cancel();
+    _gpsRestart = Timer(const Duration(seconds: 2), () {
+      if (mode == AppMode.navigating && !simulating && _engine != null && !_engine!.arrived) _listenGps();
+    });
+  }
+
+  /// Visible on screen. While hidden, the map is not animated.
+  bool appVisible = true;
+
+  /// Bumped when the app comes back to the screen: the map redraws all.
+  int resumeVersion = 0;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = state == AppLifecycleState.resumed;
+    if (visible == appVisible) return;
+    appVisible = visible;
+    if (!visible) return;
+    resumeVersion++;
+    if (mode == AppMode.navigating && !simulating && _engine != null && !_engine!.arrived) {
+      final silent = DateTime.now().difference(_lastNavFixAt);
+      if (silent > const Duration(seconds: 3)) {
+        log.add('Retour dans l\'app $_at, GPS muet depuis ${silent.inSeconds} s : relance');
+        _listenGps();
+      }
+      followUser = true;
+    } else if (mode != AppMode.navigating && access == LocationAccess.granted) {
+      _startBrowseTracking();
+    }
+    notifyListeners();
+  }
+
   void _onNavFix(Fix f) {
+    // Positions delivered late, in a batch, after a pause: keep the order.
+    final prev = lastFix;
+    if (!simulating && prev != null && f.time.isBefore(prev.time)) return;
     lastFix = f;
     _lastNavFixAt = DateTime.now();
     _lastSpeed = f.speedMps;
@@ -1138,6 +1199,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _onArrived() {
+    _gpsRestart?.cancel();
     _navSub?.cancel();
     _navSub = null;
     _deadReckoningTimer?.cancel();
@@ -1151,6 +1213,7 @@ class AppController extends ChangeNotifier {
     }
     _endTrafficRecording();
     _drivenTrace.clear();
+    _gpsRestart?.cancel();
     await _navSub?.cancel();
     _navSub = null;
     _deadReckoningTimer?.cancel();
@@ -1334,6 +1397,8 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _gpsRestart?.cancel();
     _browseSub?.cancel();
     _navSub?.cancel();
     _deadReckoningTimer?.cancel();

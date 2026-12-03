@@ -5,12 +5,13 @@ import '../core/geo.dart';
 import '../models/place.dart';
 import '../state/app_controller.dart';
 
-/// Rest and service areas ahead on my route (or around me), to take a
-/// break. Tapping one adds it as the next stop.
+/// Rest and service areas (or, with [food], restaurants) ahead on my route
+/// or around me. Tapping one adds it as the next stop.
 class RestAreasScreen extends StatefulWidget {
-  const RestAreasScreen({super.key, required this.app});
+  const RestAreasScreen({super.key, required this.app, this.food = false});
 
   final AppController app;
+  final bool food;
 
   @override
   State<RestAreasScreen> createState() => _RestAreasScreenState();
@@ -50,14 +51,15 @@ class _RestAreasScreenState extends State<RestAreasScreen> {
     } else if (me != null) {
       points.add(app.approxPosition ?? me);
     }
-    final found = await app.geocoding.restAreas(points);
+    final found = widget.food ? await app.geocoding.foodPlaces(points) : await app.geocoding.restAreas(points);
     final out = <(Place, double)>[];
     for (final a in found) {
       if (navigating) {
         // Keep areas next to my road and ahead of me, by distance along it.
         final l = locateOnRoute(a.location, route.shape, cum);
         final best = l.offM, along = l.alongM;
-        if (best <= 400 && along > along0 + 200) out.add((a, along - along0));
+        // Restaurants are rarely on the road itself: allow a short detour.
+        if (best <= (widget.food ? 1500 : 400) && along > along0 + 200) out.add((a, along - along0));
       } else if (me != null) {
         out.add((a, distanceM(me, a.location)));
       }
@@ -87,11 +89,11 @@ class _RestAreasScreenState extends State<RestAreasScreen> {
     final navigating = app.mode != AppMode.browse;
     final speed = app.lastFix?.speedMps ?? 0;
     return Scaffold(
-      appBar: AppBar(title: const Text('Faire une pause')),
+      appBar: AppBar(title: Text(widget.food ? 'Manger en route' : 'Faire une pause')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: [
-          if (app.breakDue)
+          if (app.breakDue && !widget.food)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
@@ -108,7 +110,9 @@ class _RestAreasScreenState extends State<RestAreasScreen> {
             Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                navigating ? 'Aucune aire trouvée sur les 100 prochains km.' : 'Aucune aire à proximité.',
+                widget.food
+                    ? (navigating ? 'Aucun restaurant trouvé près du trajet.' : 'Aucun restaurant à proximité.')
+                    : (navigating ? 'Aucune aire trouvée sur les 100 prochains km.' : 'Aucune aire à proximité.'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: cs.onSurfaceVariant),
               ),
@@ -119,7 +123,9 @@ class _RestAreasScreenState extends State<RestAreasScreen> {
               child: Card(
                 child: ListTile(
                   leading: Icon(
-                    a.name.toLowerCase().contains('service') || a.name.contains('Aire de')
+                    widget.food
+                        ? Icons.restaurant_rounded
+                        : a.name.toLowerCase().contains('service') || a.name.contains('Aire de')
                         ? Icons.local_cafe_rounded
                         : Icons.park_rounded,
                   ),

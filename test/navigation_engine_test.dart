@@ -5,7 +5,10 @@ import 'package:plume_gps/navigation/route_simulator.dart';
 
 import 'helpers.dart';
 
-List<String> spoken(NavUpdate u) => [for (final e in u.events) if (e is SpeakEvent) e.text];
+List<String> spoken(NavUpdate u) => [
+  for (final e in u.events)
+    if (e is SpeakEvent) e.text,
+];
 
 void main() {
   test('announces departure on first fix', () {
@@ -71,6 +74,22 @@ void main() {
     e.update(const GeoPoint(48.85, 2.30));
     final u = e.advanceBy(300);
     expect(u.progress.distanceAlongM, closeTo(300, 5));
+  });
+
+  test('real fix after an estimate that went too far pulls the car back', () {
+    // App left a few seconds, GPS silent: the estimate ran ahead (past the
+    // turn) while the car was stopped. The next real fix must win.
+    final e = NavigationEngine(lShapedRoute());
+    e.update(const GeoPoint(48.85, 2.30));
+    e.update(const GeoPoint(48.85, 2.302));
+    e.advanceBy(1600);
+    for (var i = 0; i < 4; i++) {
+      final u = e.update(const GeoPoint(48.85, 2.3022));
+      expect(u.events.whereType<OffRouteEvent>(), isEmpty);
+      expect(u.progress.distanceAlongM, closeTo(162, 15));
+    }
+    // Normal jitter rule is back once a real fix was accepted.
+    expect(e.update(const GeoPoint(48.85, 2.300)).progress.distanceAlongM, closeTo(162, 15));
   });
 
   test('simulated drive reaches arrival exactly once', () async {

@@ -25,6 +25,21 @@ class PlumeColors {
     _ => blue,
   };
 
+  /// One distinct color per route of the comparison (map line, card,
+  /// label). No orange or red: those mean traffic.
+  static const routePalette = [
+    blue,
+    Color(0xFF9B51E0),
+    Color(0xFF16A085),
+    Color(0xFFD4A017),
+    Color(0xFFD6489B),
+    Color(0xFF6D4C41),
+  ];
+  static Color forRouteIndex(int i) => routePalette[i % routePalette.length];
+
+  /// Darker edge drawn under a route line.
+  static Color casingOf(Color c) => Color.lerp(c, const Color(0xFF000000), 0.4)!;
+
   static String hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 }
 

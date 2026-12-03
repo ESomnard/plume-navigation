@@ -99,6 +99,7 @@ class RoutePreviewPanel extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: _RouteCard(
                   route: app.routes[i],
+                  accent: PlumeColors.forRouteIndex(i),
                   selected: i == app.selectedRoute,
                   onTap: () => app.selectRoute(i),
                 ),
@@ -215,7 +216,23 @@ class _StopsEditor extends StatelessWidget {
                     ? null
                     : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FuelScreen(app: app))),
                 icon: const Icon(Icons.local_gas_station_rounded),
-                label: const Text('Station'),
+                label: const Text('Essence'),
+              ),
+              TextButton.icon(
+                onPressed: app.loadingRoutes
+                    ? null
+                    : () =>
+                          Navigator.of(context)
+                              .push(MaterialPageRoute(builder: (_) => RestAreasScreen(app: app, food: true))),
+                icon: const Icon(Icons.restaurant_rounded),
+                label: const Text('Manger'),
+              ),
+              TextButton.icon(
+                onPressed: app.loadingRoutes
+                    ? null
+                    : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RestAreasScreen(app: app))),
+                icon: const Icon(Icons.local_cafe_rounded),
+                label: const Text('Pause'),
               ),
             ],
           ),
@@ -244,18 +261,17 @@ class _LoadingRoutes extends StatelessWidget {
 }
 
 class _RouteCard extends StatelessWidget {
-  const _RouteCard({required this.route, required this.selected, required this.onTap});
+  const _RouteCard({required this.route, required this.accent, required this.selected, required this.onTap});
 
   final NavRoute route;
+  final Color accent;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final accent = PlumeColors.forRouteLabel(route.label);
     final tags = <String>[
-      formatDistance(route.lengthM),
       '${route.maneuverCount} manœuvres',
       if (route.traffic.delayS >= 60)
         'trafic +${formatDuration(route.traffic.delayS)}${route.traffic.slowdowns.every((s) => s.source == SlowdownSource.usual) ? ' (habituel)' : ''}',
@@ -282,9 +298,16 @@ class _RouteCard extends StatelessWidget {
                   children: [
                     Row(
                       children: [
+                        // Same color as the line on the map.
+                        Container(
+                          width: 6,
+                          height: 22,
+                          margin: const EdgeInsets.only(right: 8),
+                          decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(3)),
+                        ),
                         Flexible(
                           child: Text(
-                            formatDurationRange(route.durationWithTrafficS),
+                            '${formatDurationRange(route.durationWithTrafficS)} · ${formatDistance(route.lengthM)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
