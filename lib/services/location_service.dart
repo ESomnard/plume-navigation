@@ -33,6 +33,16 @@ class LocationService {
     };
   }
 
+  /// Permission still granted (no prompt).
+  Future<bool> hasPermission() async {
+    try {
+      final p = await Geolocator.checkPermission();
+      return p == LocationPermission.always || p == LocationPermission.whileInUse;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<Fix?> current() async {
     try {
       final last = await Geolocator.getLastKnownPosition();

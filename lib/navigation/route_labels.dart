@@ -14,7 +14,7 @@ List<GeoPoint> routeLabelPoints(List<List<GeoPoint>> shapes) {
   }
 
   final others = [for (final s in shapes) sample(s, 200)];
-  return [
+  final out = [
     for (var k = 0; k < shapes.length; k++)
       if (shapes[k].isEmpty)
         const GeoPoint(0, 0)
@@ -26,6 +26,19 @@ List<GeoPoint> routeLabelPoints(List<List<GeoPoint>> shapes) {
             if (j != k) ...others[j],
         ]),
   ];
+  // Near-identical routes give the same spot: spread the labels along
+  // the route instead of stacking them.
+  for (var k = 1; k < out.length; k++) {
+    final s = shapes[k];
+    if (s.length < 2) continue;
+    for (var j = 0; j < k; j++) {
+      if (distanceM(out[k], out[j]) < 300) {
+        out[k] = s[((0.3 + 0.15 * k) % 0.9 * (s.length - 1)).round()];
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 GeoPoint _farthest(List<GeoPoint> candidates, List<GeoPoint> others) {

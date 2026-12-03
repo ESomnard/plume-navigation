@@ -92,6 +92,27 @@ void main() {
     expect(e.update(const GeoPoint(48.85, 2.300)).progress.distanceAlongM, closeTo(162, 15));
   });
 
+  test('turn passed by an estimate is announced again after pull-back', () {
+    final e = NavigationEngine(lShapedRoute());
+    e.update(const GeoPoint(48.85, 2.30), speedMps: 10);
+    e.update(const GeoPoint(48.85, 2.302), speedMps: 10);
+    // Estimate runs past the turn (announcements consumed)...
+    for (var i = 0; i < 16; i++) {
+      e.advanceBy(100);
+    }
+    // ...but the car is ~60 m before the turn.
+    final u = e.update(const GeoPoint(48.85, 2.3128), speedMps: 10);
+    expect(spoken(u), ['Tournez à gauche sur Rue B.']);
+  });
+
+  test('an estimate never declares arrival', () {
+    final e = NavigationEngine(lShapedRoute());
+    e.update(const GeoPoint(48.85, 2.30));
+    final u = e.advanceBy(5000);
+    expect(u.events.whereType<ArrivedEvent>(), isEmpty);
+    expect(e.arrived, isFalse);
+  });
+
   test('simulated drive reaches arrival exactly once', () async {
     final route = lShapedRoute();
     final e = NavigationEngine(route);

@@ -15,16 +15,6 @@ class PlumeColors {
   static const slate = Color(0xFF64748B); // secondary text
   static const routeAlt = Color(0xFFA9B6C8);
 
-  /// Accent per route label, so each option is recognisable at a glance.
-  static Color forRouteLabel(String label) => switch (label) {
-    'Calme' || 'Rapide et calme' => mint,
-    'Alternative' => slate,
-    'Balade' => Color(0xFF9B51E0),
-    'Préféré' => Color(0xFFE0A100),
-    'Sans bouchon' => Color(0xFF27AE9E),
-    _ => blue,
-  };
-
   /// One distinct color per route of the comparison (map line, card,
   /// label). No orange or red: those mean traffic.
   static const routePalette = [

@@ -17,4 +17,10 @@ void main() {
     final a = [for (var i = 0; i <= 10; i++) GeoPoint(48.85, 2.30 + i * 0.001)];
     expect(routeLabelPoints([a]).single, a[5]);
   });
+
+  test('identical routes: labels not stacked', () {
+    final a = [for (var i = 0; i <= 40; i++) GeoPoint(48.85, 2.30 + i * 0.001)];
+    final pts = routeLabelPoints([a, List.of(a)]);
+    expect(distanceM(pts[0], pts[1]), greaterThan(300));
+  });
 }

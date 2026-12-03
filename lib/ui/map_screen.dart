@@ -675,7 +675,11 @@ class _MapScreenState extends State<MapScreen> {
       'features': [
         {
           'type': 'Feature',
-          'properties': {'selected': true},
+          'properties': {
+            'selected': true,
+            'color': PlumeColors.hex(PlumeColors.forRouteIndex(app.selectedRoute)),
+            'casing': PlumeColors.hex(PlumeColors.casingOf(PlumeColors.forRouteIndex(app.selectedRoute))),
+          },
           'geometry': {
             'type': 'LineString',
             'coordinates': [

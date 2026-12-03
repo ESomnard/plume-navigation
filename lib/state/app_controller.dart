@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -816,6 +817,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(_saveHabits());
     }
     _tripStartedAt = simulate ? null : DateTime.now();
+    _minFixLag = null;
+    _gpsFailures = 0;
     _drivenTrace.clear();
     _offUsualPath = 0;
     _setAlternatives(const []);
@@ -859,6 +862,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     if (simulate) {
+      unawaited(_navSub?.cancel());
       _navSub = RouteSimulator(route.shape).run().listen(_onNavFix, onError: (_) {});
     } else {
       _listenGps();
@@ -886,10 +890,23 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Timer? _gpsRestart;
+  int _gpsFailures = 0;
+
+  /// Restarts the GPS after 2 s, then waits longer each time (up to 30 s).
+  /// Stops trying if location permission was taken away.
   void _restartGpsSoon() {
     _gpsRestart?.cancel();
-    _gpsRestart = Timer(const Duration(seconds: 2), () {
-      if (mode == AppMode.navigating && !simulating && _engine != null && !_engine!.arrived) _listenGps();
+    final delay = Duration(seconds: math.min(30, 2 << math.min(_gpsFailures, 4)));
+    _gpsFailures++;
+    _gpsRestart = Timer(delay, () async {
+      if (mode != AppMode.navigating || simulating || _engine == null || _engine!.arrived) return;
+      if (_gpsFailures >= 3 && !await location.hasPermission()) {
+        log.add('Localisation refusée $_at : GPS non relancé');
+        access = LocationAccess.denied;
+        notifyListeners();
+        return;
+      }
+      _listenGps();
     });
   }
 
@@ -901,7 +918,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final visible = state == AppLifecycleState.resumed;
+    // Split screen, notification shade, call banner: "inactive" but still
+    // on screen, so the map must keep moving.
+    final visible = state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
     if (visible == appVisible) return;
     appVisible = visible;
     if (!visible) return;
@@ -910,6 +929,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       final silent = DateTime.now().difference(_lastNavFixAt);
       if (silent > const Duration(seconds: 3)) {
         log.add('Retour dans l\'app $_at, GPS muet depuis ${silent.inSeconds} s : relance');
+        _gpsFailures = 0;
         _listenGps();
       }
       followUser = true;
@@ -923,8 +943,21 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     // Positions delivered late, in a batch, after a pause: keep the order.
     final prev = lastFix;
     if (!simulating && prev != null && f.time.isBefore(prev.time)) return;
+    final now = DateTime.now();
+    // Old positions replayed in a burst when coming back to the app: they
+    // move the car but say nothing (those turns are already behind me).
+    // Measured against the smallest delay seen, so a phone clock a bit
+    // off does not make every fix look old.
+    var stale = false;
+    if (!simulating) {
+      final lag = now.difference(f.time);
+      final minLag = _minFixLag;
+      if (minLag == null || lag < minLag) _minFixLag = lag;
+      stale = minLag != null && lag - minLag > const Duration(seconds: 5);
+    }
+    _gpsFailures = 0;
     lastFix = f;
-    _lastNavFixAt = DateTime.now();
+    _lastNavFixAt = now;
     _lastSpeed = f.speedMps;
     if (gpsLost) log.add('GPS retrouvé $_at (précision ${f.accuracyM.round()} m)');
     gpsLost = false;
@@ -940,8 +973,19 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (!simulating && f.accuracyM <= 50 && (_drivenTrace.isEmpty || distanceM(_drivenTrace.last, f.point) >= 30)) {
       _drivenTrace.add(f.point);
     }
-    _apply(engine.update(f.point, accuracyM: f.accuracyM, speedMps: f.speedMps));
+    final u = engine.update(f.point, accuracyM: f.accuracyM, speedMps: f.speedMps);
+    _apply(
+      stale
+          ? NavUpdate(u.progress, [
+              for (final e in u.events)
+                if (e is! SpeakEvent) e,
+            ])
+          : u,
+    );
   }
+
+  /// Smallest delay between a fix's own time and its arrival, this trip.
+  Duration? _minFixLag;
 
   /// Keeps the arrow moving along the route when GPS drops (tunnels).
   void _deadReckon() {
@@ -980,7 +1024,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   void _apply(NavUpdate u) {
     progress = u.progress;
     _checkSpeed();
-    _checkStopReached();
+    // Not on an estimate: it may be ahead of the car (stopped, GPS silent).
+    if (!(_engine?.estimated ?? false)) _checkStopReached();
     _updateEta();
     // Back on the planned route: the network problem no longer matters.
     if (offline && !(_engine?.isOffRoute ?? true)) offline = false;
@@ -991,7 +1036,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       valid: !gpsLost && !(_engine?.isOffRoute ?? true) && u.progress.offRouteM <= 40,
     );
     _announceSlowdown(u.progress);
-    if (liveAlternatives.isNotEmpty) {
+    if (liveAlternatives.isNotEmpty && !(_engine?.estimated ?? false)) {
       // Fork driven past: that way is no longer reachable.
       final along = u.progress.distanceAlongM;
       final still = [

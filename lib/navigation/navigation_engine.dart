@@ -134,6 +134,11 @@ class NavigationEngine {
       // estimate that went too far (car stopped while GPS was silent).
       final floor = _estimated && !estimated ? math.min(_along, _trustedAlong) : _along;
       if (along >= floor - 30) {
+        // Pulled back behind the estimate: maneuvers announced while the
+        // estimate ran ahead are ahead again and must be said again.
+        if (along < _along - 30) {
+          _spoken.removeWhere((e) => e.$1 > 0 && _maneuverDist[e.$1] > along + 1);
+        }
         _segIndex = bestIdx;
         _along = along;
       }
@@ -146,7 +151,10 @@ class NavigationEngine {
 
     final prog = _progress(p, _offCount > 0 ? p : best.point, best.distanceM);
     _scheduleVoice(prog, speedMps, events);
-    if (!_arrived && (prog.remainingM < arrivalRadiusM || distanceM(p, route.shape.last) < arrivalRadiusM)) {
+    // Arrival is only declared on a real fix, never on an estimate.
+    if (!estimated &&
+        !_arrived &&
+        (prog.remainingM < arrivalRadiusM || distanceM(p, route.shape.last) < arrivalRadiusM)) {
       _arrived = true;
       events.add(ArrivedEvent());
       final last = route.maneuvers.isNotEmpty ? route.maneuvers.last : null;
@@ -156,6 +164,9 @@ class NavigationEngine {
     }
     return NavUpdate(_arrived ? _progress(p, route.shape.last, 0, arrived: true) : prog, events);
   }
+
+  /// True while the position comes from dead reckoning, not GPS.
+  bool get estimated => _estimated;
 
   /// Dead reckoning: advance along the route without a GPS fix (tunnels).
   NavUpdate advanceBy(double meters) {
